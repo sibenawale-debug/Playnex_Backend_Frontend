@@ -1,0 +1,599 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum Role {
+  GAMER
+  STAFF
+  OWNER
+}
+
+enum SeatType {
+  PC
+  PS5
+  VR
+}
+
+enum SeatStatus {
+  ACTIVE
+  MAINTENANCE
+  INACTIVE
+}
+
+enum BookingStatus {
+  PENDING_DEPOSIT
+  CONFIRMED
+  CHECKED_IN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  NO_SHOW
+}
+
+enum RefundStatus {
+  NONE
+  MOCK_REFUNDED
+  REFUND_PENDING
+  FORFEITED
+}
+
+enum SessionStatus {
+  RUNNING
+  COMPLETED
+}
+
+enum WaitlistStatus {
+  WAITING
+  NOTIFIED
+  CANCELLED
+  EXPIRED
+}
+
+enum NotificationType {
+  WAITLIST_AVAILABLE
+  BOOKING_CONFIRMED
+  BOOKING_REMINDER
+  SESSION_ENDING
+  TOURNAMENT_UPDATE
+  NO_SHOW_ALERT
+}
+
+enum PaymentPurpose {
+  DEPOSIT
+  BALANCE
+}
+
+enum PaymentStatus {
+  INITIATED
+  PENDING
+  COMPLETED
+  FAILED
+  REVIEW
+}
+
+enum TournamentStatus {
+  OPEN
+  CLOSED
+  COMPLETED
+  CANCELLED
+}
+
+enum TournamentEntryStatus {
+  REGISTERED
+  CANCELLED
+}
+
+// ==========================================
+// USER MODEL
+// ==========================================
+
+model User {
+  id           String @id @default(uuid())
+  name         String
+  email        String @unique
+  passwordHash String
+
+  role Role @default(GAMER)
+
+  // Profile photo
+  profilePhotoUrl String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Booking relationships
+  bookings Booking[]
+
+  // Waitlist relationships
+  waitlistEntries WaitlistEntry[]
+
+  // Notification relationships
+  notifications Notification[]
+
+  // Firebase device tokens
+  deviceTokens DeviceToken[]
+
+  // Feedback relationships
+  feedbacks Feedback[]
+
+  // Tournament relationships
+  tournamentEntries TournamentEntry[]
+
+  createdTournaments Tournament[] @relation("TournamentOrganizer")
+
+  // Password recovery
+  passwordResetTokens PasswordResetToken[]
+}
+
+// ==========================================
+// SEAT / GAMING DEVICE
+// ==========================================
+
+model Seat {
+  id String @id @default(uuid())
+
+  code   String     @unique
+  type   SeatType
+  status SeatStatus @default(ACTIVE)
+
+  ratePerHour Decimal @db.Decimal(10, 2)
+
+  description String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  reservations SeatReservation[]
+}
+
+// ==========================================
+// PRICING RULE
+// ==========================================
+
+model PricingRule {
+  id String @id @default(uuid())
+
+  name     String
+  seatType SeatType
+
+  ratePerHour Decimal @db.Decimal(10, 2)
+
+  isPeak Boolean @default(false)
+
+  startTime String?
+  endTime   String?
+
+  minDurationMinutes Int @default(60)
+
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==========================================
+// GAMING ZONE SETTINGS
+// ==========================================
+
+model Settings {
+  id Int @id @default(1)
+
+  depositPerSeat Decimal @default(100) @db.Decimal(10, 2)
+
+  holdMinutes         Int @default(10)
+  checkInGraceMinutes Int @default(10)
+
+  openingTime String @default("10:00")
+  closingTime String @default("22:00")
+
+  timezone String @default("Asia/Kathmandu")
+
+  refundPolicy String @default("Refunds depend on cancellation time.")
+
+  refundCutoffMinutes Int @default(120)
+
+  updatedAt DateTime @updatedAt
+}
+
+// ==========================================
+// BOOKING
+// ==========================================
+
+model Booking {
+  id String @id @default(uuid())
+
+  gamerId String
+
+  status BookingStatus @default(PENDING_DEPOSIT)
+
+  startAt DateTime @db.Timestamptz(3)
+  endAt   DateTime @db.Timestamptz(3)
+
+  totalAmount   Decimal @db.Decimal(10, 2)
+  depositAmount Decimal @db.Decimal(10, 2)
+
+  holdExpiresAt DateTime? @db.Timestamptz(3)
+
+  mockDepositConfirmedAt DateTime? @db.Timestamptz(3)
+
+  cancelledAt DateTime? @db.Timestamptz(3)
+
+  refundAmount Decimal @default(0) @db.Decimal(10, 2)
+
+  refundStatus RefundStatus @default(NONE)
+
+  qrToken String? @unique
+
+  pxRef String? @unique
+
+  checkedInAt    DateTime? @db.Timestamptz(3)
+  noShowMarkedAt DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  gamer User @relation(fields: [gamerId], references: [id])
+
+  reservations SeatReservation[]
+
+  session GamingSession?
+
+  payments Payment[]
+
+  feedback Feedback?
+
+  @@index([gamerId, createdAt])
+  @@index([status, startAt])
+}
+
+// ==========================================
+// SEAT RESERVATION
+// ==========================================
+
+model SeatReservation {
+  id String @id @default(uuid())
+
+  seatId String
+
+  bookingId    String?
+  tournamentId String?
+
+  startAt DateTime @db.Timestamptz(3)
+  endAt   DateTime @db.Timestamptz(3)
+
+  active Boolean @default(true)
+
+  createdAt DateTime @default(now())
+
+  // Relationships
+  seat Seat @relation(fields: [seatId], references: [id])
+
+  booking Booking? @relation(fields: [bookingId], references: [id])
+
+  tournament Tournament? @relation(fields: [tournamentId], references: [id])
+
+  @@index([seatId, active])
+  @@index([bookingId])
+  @@index([tournamentId])
+}
+
+// ==========================================
+// GAMING SESSION
+// ==========================================
+
+model GamingSession {
+  id String @id @default(uuid())
+
+  bookingId String @unique
+
+  status SessionStatus @default(RUNNING)
+
+  startedAt DateTime  @db.Timestamptz(3)
+  endedAt   DateTime? @db.Timestamptz(3)
+
+  bookedMinutes Int
+  billedMinutes Int?
+
+  totalCharge Decimal? @db.Decimal(10, 2)
+
+  depositApplied Decimal @default(0) @db.Decimal(10, 2)
+
+  balanceDue Decimal? @db.Decimal(10, 2)
+
+  creditAmount Decimal @default(0) @db.Decimal(10, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  booking Booking @relation(fields: [bookingId], references: [id])
+
+  lines GamingSessionLine[]
+
+  @@index([status, startedAt])
+}
+
+// ==========================================
+// GAMING SESSION BILLING LINES
+// ==========================================
+
+model GamingSessionLine {
+  id String @id @default(uuid())
+
+  sessionId String
+
+  seatId   String
+  seatCode String
+  seatType SeatType
+
+  baseRatePerHour Decimal @db.Decimal(10, 2)
+
+  bookedAmount Decimal @db.Decimal(10, 2)
+
+  charge Decimal @default(0) @db.Decimal(10, 2)
+
+  // Relationships
+  session GamingSession @relation(fields: [sessionId], references: [id])
+
+  @@unique([sessionId, seatId])
+}
+
+// ==========================================
+// WAITLIST
+// ==========================================
+
+model WaitlistEntry {
+  id String @id @default(uuid())
+
+  userId String
+
+  seatIds String[]
+
+  startAt DateTime @db.Timestamptz(3)
+  endAt   DateTime @db.Timestamptz(3)
+
+  status WaitlistStatus @default(WAITING)
+
+  notifiedAt DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  user User @relation(fields: [userId], references: [id])
+
+  notifications Notification[]
+
+  @@index([userId, status])
+  @@index([status, startAt])
+}
+
+// ==========================================
+// NOTIFICATIONS
+// ==========================================
+
+model Notification {
+  id String @id @default(uuid())
+
+  userId String
+
+  waitlistId String?
+
+  type NotificationType
+
+  title   String
+  message String
+
+  dedupeKey String? @unique
+
+  pushSentAt DateTime? @db.Timestamptz(3)
+
+  readAt DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now())
+
+  // Relationships
+  user User @relation(fields: [userId], references: [id])
+
+  waitlist WaitlistEntry? @relation(fields: [waitlistId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+}
+
+// ==========================================
+// FIREBASE DEVICE TOKENS
+// ==========================================
+
+model DeviceToken {
+  id String @id @default(uuid())
+
+  userId String
+
+  token String @unique
+
+  platform String @default("android")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+// ==========================================
+// KHALTI + ESEWA PAYMENTS
+// ==========================================
+
+model Payment {
+  id String @id @default(uuid())
+
+  bookingId String
+
+  purpose PaymentPurpose
+
+  status PaymentStatus @default(INITIATED)
+
+  // Default payment provider is Khalti
+  provider String @default("KHALTI")
+
+  amount Decimal @db.Decimal(10, 2)
+
+  currency String @default("NPR")
+
+  // Existing eSewa fields (preserved)
+  transactionUuid String @unique
+
+  checkoutToken String @unique
+
+  gatewayRef String? @unique
+
+  gatewayStatus String?
+
+  verifiedAt DateTime? @db.Timestamptz(3)
+
+  // Khalti payment fields
+  khaltiPidx       String?   @unique
+  khaltiPaymentUrl String?
+  khaltiExpiresAt  DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  booking Booking @relation(fields: [bookingId], references: [id])
+
+  @@index([bookingId, purpose, status])
+  @@index([status, createdAt])
+}
+
+// ==========================================
+// DAY 20 — GAMER FEEDBACK
+// ==========================================
+
+model Feedback {
+  id String @id @default(uuid())
+
+  userId String
+
+  bookingId String @unique
+
+  rating Int
+
+  comment String?
+
+  isVisible Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  user User @relation(fields: [userId], references: [id])
+
+  booking Booking @relation(fields: [bookingId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([isVisible, createdAt])
+}
+
+// ==========================================
+// DAYS 21-22 — TOURNAMENT
+// ==========================================
+
+model Tournament {
+  id String @id @default(uuid())
+
+  title String
+
+  description String?
+
+  status TournamentStatus @default(OPEN)
+
+  startAt DateTime @db.Timestamptz(3)
+  endAt   DateTime @db.Timestamptz(3)
+
+  registrationClosesAt DateTime @db.Timestamptz(3)
+
+  maxParticipants Int @default(16)
+
+  seatIds String[]
+
+  createdById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  creator User @relation("TournamentOrganizer", fields: [createdById], references: [id])
+
+  entries TournamentEntry[]
+
+  reservations SeatReservation[]
+
+  @@index([status, startAt])
+  @@index([createdById])
+}
+
+// ==========================================
+// TOURNAMENT REGISTRATIONS
+// ==========================================
+
+model TournamentEntry {
+  id String @id @default(uuid())
+
+  tournamentId String
+
+  userId String
+
+  status TournamentEntryStatus @default(REGISTERED)
+
+  joinedAt  DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  tournament Tournament @relation(fields: [tournamentId], references: [id])
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([tournamentId, userId])
+  @@index([userId, status])
+}
+
+// ==========================================
+// PASSWORD RESET TOKENS
+// ==========================================
+
+model PasswordResetToken {
+  id String @id @default(uuid())
+
+  // Account requesting password recovery
+  userId String
+
+  // SHA-256 hash of the emailed token
+  tokenHash String @unique
+
+  // Token expiry and one-time-use tracking
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  // Relationship
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
